@@ -17,7 +17,15 @@ MeterC: Copyright 2013 The Exo 2 Project Authors (https://github.com/googlefonts
 html,body{margin:0;padding:0;height:100%;background:#000;color:#eee;font-family:"Hiragino Sans","Noto Sans CJK JP","Noto Sans JP",sans-serif}
 #dash{position:fixed;left:0;top:0;width:100%;height:100%}
 #dash svg{display:block;width:100%;height:100%}
-#gear{position:fixed;right:10px;top:10px;padding:12px 18px;font-size:18px;color:#fff;background:#333;border:1px solid #888;border-radius:8px;display:none;z-index:2}
+#dash{will-change:transform;-webkit-transition:-webkit-transform 1.2s linear;transition:transform 1.2s linear}
+.home #dash{height:calc(100% - 58px)}
+#home{position:fixed;left:0;right:0;bottom:6px;text-align:center;display:none;z-index:2}
+.home #home{display:block}
+.set #home,.set #dash{display:none}
+#home button{font-size:16px;min-width:104px;min-height:46px;margin:0 5px;padding:4px 14px;color:#b5b5b5;background:#141414;border:1px solid #4a4a4a;border-radius:8px}
+#toast{position:fixed;left:0;right:0;bottom:68px;text-align:center;z-index:4;pointer-events:none}
+#toast span{display:inline-block;background:#303338;color:#fff;font-size:17px;padding:10px 18px;border-radius:8px}
+#toast span:empty{display:none}
 #panel{position:absolute;left:0;top:0;right:0;min-height:100%;background:#16181b;display:none;z-index:3}
 #inner{max-width:680px;margin:0 auto;padding:20px 18px 110px}
 h1{font-size:24px;margin:0 0 4px}
@@ -42,15 +50,16 @@ a{color:#ffc46b}
 </head>
 <body>
 <div id="dash"></div>
-<button id="gear" type="button">設定</button>
+<div id="home"><button id="full" type="button">全画面</button><button id="upd" type="button">更新</button><button id="gear" type="button">設定</button></div>
+<div id="toast" aria-live="polite"><span id="msg"></span></div>
 <div id="panel"><div id="inner">
 <h1>設定</h1>
 <p class="note">変えたら、下の「保存して戻る」を押してください。この端末にだけ保存されます。</p>
 <div id="form"></div>
 <h2>そのほか</h2>
-<button class="act" type="button" id="full">全画面にする</button>
 <button class="act" type="button" id="reset">最初の設定に戻す</button>
 <p class="note" id="wx"></p>
+<p class="note" id="ver"></p>
 <p class="note">天気データ：<a href="https://open-meteo.com/">Open-Meteo.com</a>（CC BY 4.0）</p>
 </div>
 <div id="bar"><button type="button" id="cancel">やめる</button><button type="button" id="save">保存して戻る</button></div>
@@ -59,9 +68,11 @@ a{color:#ffc46b}
 /* 古い端末でも動くよう、昔からある書き方だけを使っています */
 (function(){
 'use strict';
+var VER='2026.12.25-6';
+var dead=false,timers=[];
 var KEY='meterClock1',WKEY='meterClockWx1';
 var DEF={design:'4',color:'white',hour:'24',sweep:'on',temp:'on',rain:'on',warn:'on',
- rainPct:'50',cold:'3',hot:'35',night:'on',nStart:'21',nEnd:'6',nLight:'mid',nColor:'orange',text:'auto',nText:'auto',font:'MeterA',glow:'soft',place:'32.80,130.71',lat:'',lon:''};
+ rainPct:'50',cold:'3',hot:'35',night:'on',nStart:'21',nEnd:'6',nLight:'mid',nColor:'orange',text:'auto',nText:'auto',font:'MeterA',glow:'soft',shift:'small',shiftSec:'5',auto:'on',place:'32.80,130.71',lat:'',lon:''};
 var COLORS={pblue:['#cfe5fb','#86c2f4'],pgreen:['#d2f0d4','#8ad79a'],aqua:['#d8f2f7','#2ec4d6'],white:['#efefef','#ef9f27'],red:['#ff7a70','#ffffff'],blue:['#7db8f5','#ffffff'],green:['#8ed060','#ffffff'],orange:['#ffb04a','#ffffff']};
 var ORDER=['aqua','pblue','pgreen','white','red','blue','green','orange'];
 var NIGHT={
@@ -82,6 +93,10 @@ var FIELDS=[
  {k:'glow',l:'LEDのにじみ（動きが重いときは「なし」）',o:[['off','なし'],['soft','弱め'],['strong','強め']]},
  {k:'hour',l:'時刻の表し方',o:[['24','24時間（14:05）'],['12','12時間（2:05）']]},
  {k:'sweep',l:'開いたときに針を振る',o:[['on','する'],['off','しない']]},
+ {h:'画面の保護と更新'},
+ {k:'shift',l:'液晶保護（表示を少しずつ動かす）',o:[['off','しない'],['small','少し'],['mid','大きめ']]},
+ {k:'shiftSec',l:'動かす間隔（秒）',n:[5,600],p:'例）5'},
+ {k:'auto',l:'新しい版があれば自動で更新する',o:[['on','する'],['off','しない']]},
  {h:'夜の表示'},
  {k:'night',l:'夜は暗い色にする',o:[['on','する'],['off','しない']]},
  {k:'nColor',l:'夜のメーターの色（夜に画面をタップしても変わります）',o:[['orange','オレンジ'],['blue','青'],['green','グリーン']]},
@@ -259,6 +274,7 @@ function goals(now){
 }
 function put(id,f){var i,e,m=B[id];if(m){for(i=0;i<m;i++){e=$(id+i);if(e)e.setAttribute('fill',f>0&&i<=f*m-(f>=1?1:0)?(id==='nB'&&i>=42&&!pal.night?'#ef7a3a':pal.a):pal.off)}return}var n=N[id];if(n)turn(id,n.a+(n.b-n.a)*f)}
 function tick(){
+ if(dead)return;
  var now=new Date(),h=now.getHours(),i,k,ok=fresh(),a=ok?ahead():null,g;
  if(isNight(h)+cfg.design!==lastKey)draw(now);
  set('tm',(cfg.hour==='12'?(h%12===0?12:h%12):h)+':'+two(now.getMinutes()));
@@ -283,6 +299,7 @@ function sweep(){ /* キーを回したときの動き */
  sweeping=true;glow(false);tick();
  var t0=Date.now(),k;for(k in LC)light(k,true);
  (function step(){
+  if(dead)return;
   var t=(Date.now()-t0)/1000,g=goals(new Date()),f,e,i,o;
   if(t>=2.6||t<0){sweeping=false;glow(true);tick();return}
   for(k in N){if(t<0.9){f=1-Math.pow(1-t/0.9,2)}else if(t<1.2){f=1}else{e=(t-1.2)/1.4;e=e*e*(3-2*e);f=1+(g[k]-1)*e}put(k,f)}
@@ -316,11 +333,11 @@ function other(){var o=$('i_place').value==='other'?'':'none';$('f_lat').style.d
 function fill(c){var i,f;tmp=copy(c);for(i=0;i<FIELDS.length;i++){f=FIELDS[i];if(f.k&&!f.o){$('i_'+f.k).value=c[f.k];if(f.n)bad(f.k,'')}}marks();other()}
 function bad(k,m){$('e_'+k).textContent=m;$('i_'+k).className=m?'bad':''}
 function openSet(){
- fill(cfg);$('dash').style.display='none';$('gear').style.display='none';$('panel').style.display='block';window.scrollTo(0,0);
+ fill(cfg);document.body.classList.add('set');$('panel').style.display='block';$('ver').textContent='この時計の版：'+VER;window.scrollTo(0,0);
  var d=wx&&wx.p===spot()?new Date(wx.at):null;
  $('wx').textContent=(failed?'天気を取得できていません。':'')+(d?'天気を最後に取得：'+(d.getMonth()+1)+'月'+d.getDate()+'日 '+d.getHours()+':'+two(d.getMinutes()):'天気はまだ取得していません。');
 }
-function closeSet(){$('panel').style.display='none';$('dash').style.display='block';window.scrollTo(0,0)}
+function closeSet(){$('panel').style.display='none';document.body.classList.remove('set');window.scrollTo(0,0)}
 function save(){
  var i,f,v,first=null,ok,m;
  for(i=0;i<FIELDS.length;i++){f=FIELDS[i];if(!f.k||f.o)continue;
@@ -341,23 +358,82 @@ function save(){
 }
 
 /* ---- 操作 ---- */
-var gt;
-function showGear(){$('gear').style.display='block';clearTimeout(gt);gt=setTimeout(function(){$('gear').style.display='none'},6000)}
+var gt,mt,root=document.documentElement;
+function isFull(){return !!(document.fullscreenElement||document.webkitFullscreenElement)}
+function homeOn(){return document.body.classList.contains('home')}
+function showHome(){ /* 全画面のときだけ、6秒でボタンを隠す */
+ document.body.classList.add('home');clearTimeout(gt);
+ if(isFull())gt=setTimeout(function(){document.body.classList.remove('home')},6000);
+}
+function fullChange(){$('full').textContent=isFull()?'全画面を終わる':'全画面';showHome()}
+function toast(t){$('msg').textContent=t;clearTimeout(mt);mt=setTimeout(function(){$('msg').textContent=''},4000)}
+
+/* 液晶保護: 表示全体を少しずつずらす */
+var shiftN=0,shiftAt=Date.now();
+function shift(){
+ var A=cfg.shift==='mid'?8:cfg.shift==='small'?3:0,t;
+ if(A&&Date.now()-shiftAt<(+cfg.shiftSec)*1000-200)return;
+ shiftAt=Date.now();shiftN++;
+ t=A?'translate('+Math.round(A*Math.sin(shiftN*0.9))+'px,'+Math.round(A*Math.sin(shiftN*1.37+1))+'px)':'none';
+ $('dash').style.webkitTransform=t;$('dash').style.transform=t;
+}
+
+/* 更新: 新しい版を読み込み、全画面のまま中身だけ入れ替える */
+var checking=false;
+function check(hand){
+ if(checking||dead||document.body.classList.contains('set'))return;
+ checking=true;if(hand)toast('確認しています…');
+ var x=new XMLHttpRequest();
+ function end(m){checking=false;if(hand&&!dead)toast(m)}
+ function ng(){end('確認できませんでした。通信を確かめてください')}
+ try{
+ x.open('GET',location.pathname+'?u='+Date.now(),true);x.timeout=20000;
+ x.onload=function(){
+  if(dead)return;
+  var h=x.responseText,m=/var VER='([^']+)'/.exec(h);
+  if(x.status!==200||!m||!/<\/html>\s*$/.test(h))return ng();
+  if(m[1]===VER)return end('最新の版です');
+  if(document.body.classList.contains('set')||sweeping)return end('もう一度押してください');
+  end('');swap(h);
+ };
+ x.onerror=ng;x.ontimeout=ng;x.send();
+ }catch(e){ng()}
+}
+function swap(h){
+ var d=new DOMParser().parseFromString(h,'text/html'),code=d.querySelector('body script'),css=d.querySelector('style'),i,e;
+ if(!code||!css)return;
+ dead=true;for(i=0;i<timers.length;i++)clearInterval(timers[i]);clearTimeout(gt);clearTimeout(mt);
+ document.removeEventListener('visibilitychange',onVis);document.removeEventListener('fullscreenchange',fullChange);document.removeEventListener('webkitfullscreenchange',fullChange);
+ code.parentNode.removeChild(code);
+ document.querySelector('style').textContent=css.textContent;
+ document.body.className='';document.body.innerHTML=d.body.innerHTML;
+ e=document.createElement('script');e.textContent=code.textContent;document.body.appendChild(e);
+ e=$('msg');if(e){e.textContent='新しい版に更新しました';setTimeout(function(){e.textContent=''},5000)}
+}
 var wl=null;
 function awake(){try{if(navigator.wakeLock&&document.visibilityState==='visible'&&!wl)navigator.wakeLock.request('screen').then(function(l){wl=l;l.addEventListener('release',function(){wl=null})})['catch'](function(){})}catch(e){}}
 $('dash').onclick=function(){
- showGear();awake();if(sweeping)return;
+ var shown=homeOn();showHome();awake();if(sweeping||!shown)return;
  if(pal.night)cfg.nColor=NORDER[(NORDER.indexOf(cfg.nColor)+1)%NORDER.length];
  else cfg.color=ORDER[(ORDER.indexOf(cfg.color)+1)%ORDER.length];store(KEY,cfg);draw(new Date());tick();
 };
 $('gear').onclick=openSet;$('cancel').onclick=closeSet;$('save').onclick=save;
 $('reset').onclick=function(){if(confirm('最初の設定に戻しますか？（「保存して戻る」を押すまで確定しません）'))fill(DEF)};
-$('full').onclick=function(){var e=document.documentElement,f=e.requestFullscreen||e.webkitRequestFullscreen||e.webkitRequestFullScreen;if(f)f.call(e);else alert('このブラウザは全画面に対応していません')};
-document.addEventListener('visibilitychange',function(){if(!document.hidden){awake();tick();if(!fresh()||Date.now()-wx.at>1800000)getWx()}});
-build();draw(new Date());sweep();showGear();awake();getWx();
-setInterval(function(){if($('panel').style.display!=='block')tick()},1000);
-setInterval(getWx,1800000);
-setInterval(function(){if(failed)getWx()},180000);
+$('full').onclick=function(){
+ var f=isFull()?(document.exitFullscreen||document.webkitExitFullscreen):(root.requestFullscreen||root.webkitRequestFullscreen||root.webkitRequestFullScreen);
+ if(f)f.call(isFull()?document:root);else toast('このブラウザは全画面に対応していません');
+ awake();
+};
+$('upd').onclick=function(){check(true)};
+function onVis(){if(!document.hidden){awake();tick();if(!fresh()||Date.now()-wx.at>1800000)getWx();if(cfg.auto==='on')check()}}
+document.addEventListener('visibilitychange',onVis);
+document.addEventListener('fullscreenchange',fullChange);document.addEventListener('webkitfullscreenchange',fullChange);
+build();draw(new Date());sweep();fullChange();awake();getWx();
+timers.push(setInterval(function(){if($('panel').style.display!=='block'){tick();shift()}},1000));
+timers.push(setInterval(getWx,1800000));
+timers.push(setInterval(function(){if(failed)getWx()},180000));
+timers.push(setInterval(function(){if(cfg.auto==='on')check()},1800000));
+timers.push(setTimeout(function(){if(cfg.auto==='on')check()},15000));
 })();
 </script>
 </body>
