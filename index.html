@@ -59,6 +59,7 @@ a{color:#ffc46b}
 <h2>そのほか</h2>
 <button class="act" type="button" id="reset">最初の設定に戻す</button>
 <p class="note" id="wx"></p>
+<p class="note" id="bt"></p>
 <p class="note" id="ver"></p>
 <p class="note">天気データ：<a href="https://open-meteo.com/">Open-Meteo.com</a>（CC BY 4.0）</p>
 </div>
@@ -68,11 +69,11 @@ a{color:#ffc46b}
 /* 古い端末でも動くよう、昔からある書き方だけを使っています */
 (function(){
 'use strict';
-var VER='2026.12.25-6';
+var VER='2026.12.25-7';
 var dead=false,timers=[];
 var KEY='meterClock1',WKEY='meterClockWx1';
 var DEF={design:'4',color:'white',hour:'24',sweep:'on',temp:'on',rain:'on',warn:'on',
- rainPct:'50',cold:'3',hot:'35',night:'on',nStart:'21',nEnd:'6',nLight:'mid',nColor:'orange',text:'auto',nText:'auto',font:'MeterA',glow:'soft',shift:'small',shiftSec:'5',auto:'on',place:'32.80,130.71',lat:'',lon:''};
+ rainPct:'50',cold:'3',hot:'35',night:'on',nStart:'21',nEnd:'6',nLight:'mid',nColor:'orange',text:'auto',nText:'auto',font:'MeterA',glow:'soft',shift:'small',shiftSec:'5',auto:'on',batt:'on',battLow:'20',place:'32.80,130.71',lat:'',lon:''};
 var COLORS={pblue:['#cfe5fb','#86c2f4'],pgreen:['#d2f0d4','#8ad79a'],aqua:['#d8f2f7','#2ec4d6'],white:['#efefef','#ef9f27'],red:['#ff7a70','#ffffff'],blue:['#7db8f5','#ffffff'],green:['#8ed060','#ffffff'],orange:['#ffb04a','#ffffff']};
 var ORDER=['aqua','pblue','pgreen','white','red','blue','green','orange'];
 var NIGHT={
@@ -93,6 +94,9 @@ var FIELDS=[
  {k:'glow',l:'LEDのにじみ（動きが重いときは「なし」）',o:[['off','なし'],['soft','弱め'],['strong','強め']]},
  {k:'hour',l:'時刻の表し方',o:[['24','24時間（14:05）'],['12','12時間（2:05）']]},
  {k:'sweep',l:'開いたときに針を振る',o:[['on','する'],['off','しない']]},
+ {h:'タブレットの電池'},
+ {k:'batt',l:'電池の残量',o:[['on','出す'],['off','出さない']]},
+ {k:'battLow',l:'赤くなる残量（％以下）',n:[1,99],p:'例）20'},
  {h:'画面の保護と更新'},
  {k:'shift',l:'液晶保護（表示を少しずつ動かす）',o:[['off','しない'],['small','少し'],['mid','大きめ']]},
  {k:'shiftSec',l:'動かす間隔（秒）',n:[5,600],p:'例）5'},
@@ -147,6 +151,18 @@ function small(id,x,y,r,l,rr,name){ /* 気温・雨の半円メーター */
  if(pal.night)s=s.replace(/#5aa5ef|#e24b4a/g,pal.t);
  reg(id,x,y,180,360);
  return s+needle(id,x,y,0,r-8,2.4)+hub(x,y,3)+tx(x-r-1,y+10,10,l,pal.g)+tx(x+r+1,y+10,10,rr,pal.g)+tx(x,y+15,13,'--',pal.t,id+'v')+tx(x,y+25,8.5,name,pal.g);
+}
+var bat=null;
+function battery(x,y){ /* 電池の絵と残量。読めない端末では出さない */
+ if(cfg.batt!=='on')return '';
+ return '<g id="bat" transform="translate('+x+' '+y+')" style="display:none"><rect x="-23" y="-5" width="20" height="10" rx="1.5" fill="none" stroke="'+pal.g+'" stroke-width="1.2"/><rect x="-2.2" y="-2" width="1.8" height="4" fill="'+pal.g+'"/><rect id="batf" x="-21.4" y="-3.4" width="0" height="6.8"/><path id="batc" d="M-12 -7.5L-16.5 1H-13L-14 7.5L-9.5 -1H-13Z" fill="'+pal.x+'" stroke="#000" stroke-width="0.8"/><text id="batt" x="3" y="4" font-size="11" font-weight="bold"></text></g>';
+}
+function showBat(){
+ var g=$('bat'),v,low,c;if(!g||!bat)return;
+ v=Math.round(bat.level*100);low=v<=+cfg.battLow&&!bat.charging;c=low?(pal.night?pal.n:'#ff5a4f'):pal.x;
+ g.style.display='';set('batt',v+'%');$('batt').setAttribute('fill',c);
+ $('batf').setAttribute('width',(16.8*v/100).toFixed(1));$('batf').setAttribute('fill',low?c:pal.a);
+ $('batc').style.display=bat.charging?'':'none';
 }
 function row(id,x,y,name,vid,n){ /* 見出し・数字・横バー */
  var s='<text x="'+x+'" y="'+y+'" font-size="11" font-weight="bold" fill="'+pal.g+'">'+name+'</text><text id="'+vid+'" x="'+(x+80)+'" y="'+y+'" font-size="17" font-weight="bold" text-anchor="end" fill="'+pal.x+'">--</text>',i,w=80/n;
@@ -234,6 +250,7 @@ function draw(now){
   if(cfg.rain==='on')s+=small('nR',276,164,26,'0','100','雨の確率');
   if(cfg.warn==='on')s+=lamps([[18,18],[46,18],[18,46],[46,46]]);
  }
+ var bp={1:[160,188],2:[277,18],3:[38,18],4:[160,190]}[cfg.design];if(bp)s+=battery(bp[0],bp[1]);
  $('dash').innerHTML=s+'</g></svg>';glow(!sweeping);lastKey=pal.night+cfg.design;
 }
 
@@ -284,7 +301,7 @@ function tick(){
  for(i=0;i<7;i++){k=$('wd'+i);if(k)k.setAttribute('fill',i===(now.getDay()+6)%7?(cfg.design==='3'?'#000000':pal.a):(cfg.design==='3'?pal.g:pal.x));k=$('wb'+i);if(k)k.setAttribute('fill',i===(now.getDay()+6)%7?pal.a:pal.off)}
  set('sky',ok?skyName(wx.code)+(cfg.design==='4'?'':' '+Math.round(wx.now)+'°'):(failed?(cfg.design==='4'?'取得できず':'天気 取得できず'):''));
  set('nTv',ok?Math.round(wx.now)+'°':'--');set('nRv',a?a.r+'%':'--');
- set('wv',WD[now.getDay()]);
+ set('wv',WD[now.getDay()]);showBat();
  g=ok?skyKind(wx.code):[];for(i=0;i<4;i++){k=$('k'+i);if(k)k.setAttribute('stroke',g.indexOf(i)>=0?(pal.night?pal.a:KC[i]):pal.off)}
  if(sweeping)return;
  for(i=0;i<60;i++){k=$('s'+i);if(k)k.setAttribute(cfg.design>'2'?'fill':'stroke',i<=now.getSeconds()?pal.a:pal.off)}
@@ -333,7 +350,7 @@ function other(){var o=$('i_place').value==='other'?'':'none';$('f_lat').style.d
 function fill(c){var i,f;tmp=copy(c);for(i=0;i<FIELDS.length;i++){f=FIELDS[i];if(f.k&&!f.o){$('i_'+f.k).value=c[f.k];if(f.n)bad(f.k,'')}}marks();other()}
 function bad(k,m){$('e_'+k).textContent=m;$('i_'+k).className=m?'bad':''}
 function openSet(){
- fill(cfg);document.body.classList.add('set');$('panel').style.display='block';$('ver').textContent='この時計の版：'+VER;window.scrollTo(0,0);
+ fill(cfg);document.body.classList.add('set');$('panel').style.display='block';$('bt').textContent=bat?'電池の残量：'+Math.round(bat.level*100)+'%'+(bat.charging?'（充電中）':''):'このブラウザでは電池の残量を読み取れません。';$('ver').textContent='この時計の版：'+VER;window.scrollTo(0,0);
  var d=wx&&wx.p===spot()?new Date(wx.at):null;
  $('wx').textContent=(failed?'天気を取得できていません。':'')+(d?'天気を最後に取得：'+(d.getMonth()+1)+'月'+d.getDate()+'日 '+d.getHours()+':'+two(d.getMinutes()):'天気はまだ取得していません。');
 }
@@ -428,6 +445,7 @@ $('upd').onclick=function(){check(true)};
 function onVis(){if(!document.hidden){awake();tick();if(!fresh()||Date.now()-wx.at>1800000)getWx();if(cfg.auto==='on')check()}}
 document.addEventListener('visibilitychange',onVis);
 document.addEventListener('fullscreenchange',fullChange);document.addEventListener('webkitfullscreenchange',fullChange);
+try{if(navigator.getBattery)navigator.getBattery().then(function(b){bat=b;if(!dead)tick()})['catch'](function(){})}catch(e){}
 build();draw(new Date());sweep();fullChange();awake();getWx();
 timers.push(setInterval(function(){if($('panel').style.display!=='block'){tick();shift()}},1000));
 timers.push(setInterval(getWx,1800000));
