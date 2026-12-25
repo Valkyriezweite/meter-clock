@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#000000">
+<title>メーター時計</title>
+<style>
+html,body{margin:0;padding:0;height:100%;background:#000;color:#eee;font-family:"Hiragino Sans","Noto Sans CJK JP","Noto Sans JP",sans-serif}
+#dash{position:fixed;left:0;top:0;width:100%;height:100%}
+#dash svg{display:block;width:100%;height:100%}
+#gear{position:fixed;right:10px;top:10px;padding:12px 18px;font-size:18px;color:#fff;background:#333;border:1px solid #888;border-radius:8px;display:none;z-index:2}
+#panel{position:absolute;left:0;top:0;right:0;min-height:100%;background:#16181b;display:none;z-index:3}
+#inner{max-width:680px;margin:0 auto;padding:20px 18px 110px}
+h1{font-size:24px;margin:0 0 4px}
+h2{font-size:20px;margin:34px 0 4px;padding-top:18px;border-top:1px solid #444}
+.f{margin-top:18px}
+.lb{display:block;font-size:17px;margin-bottom:8px}
+.req{font-size:13px;color:#fff;background:#b3302f;border-radius:4px;padding:2px 7px;margin-left:8px}
+.seg button{font-size:17px;min-height:48px;padding:8px 16px;margin:0 8px 8px 0;color:#eee;background:#2a2d31;border:2px solid #555;border-radius:8px}
+.seg button.on{background:#f0a030;border-color:#f0a030;color:#1a1200;font-weight:bold}
+input,select{font-size:18px;height:48px;padding:0 12px;width:210px;max-width:100%;box-sizing:border-box;color:#fff;background:#0c0d0f;border:2px solid #666;border-radius:8px}
+input::-webkit-input-placeholder{color:#8b8b8b}
+input::placeholder{color:#8b8b8b}
+input.bad{border-color:#ff6b63}
+.err{color:#ff8a80;font-size:16px;margin-top:6px}
+.note{color:#b8b8b8;font-size:15px;line-height:1.6;margin:6px 0 0}
+#bar{position:fixed;left:0;right:0;bottom:0;background:#0c0d0f;border-top:1px solid #444;padding:12px;text-align:center}
+#bar button,.act{font-size:18px;min-height:50px;padding:8px 22px;margin:0 6px;border-radius:8px;border:2px solid #777;background:#2a2d31;color:#fff}
+#bar #save{background:#f0a030;border-color:#f0a030;color:#1a1200;font-weight:bold}
+.act{margin:8px 8px 0 0}
+a{color:#ffc46b}
+</style>
+</head>
+<body>
+<div id="dash"></div>
+<button id="gear" type="button">設定</button>
+<div id="panel"><div id="inner">
+<h1>設定</h1>
+<p class="note">変えたら、下の「保存して戻る」を押してください。この端末にだけ保存されます。</p>
+<div id="form"></div>
+<h2>そのほか</h2>
+<button class="act" type="button" id="full">全画面にする</button>
+<button class="act" type="button" id="reset">最初の設定に戻す</button>
+<p class="note" id="wx"></p>
+<p class="note">天気データ：<a href="https://open-meteo.com/">Open-Meteo.com</a>（CC BY 4.0）</p>
+</div>
+<div id="bar"><button type="button" id="cancel">やめる</button><button type="button" id="save">保存して戻る</button></div>
+</div>
+<script>
+/* 古い端末でも動くよう、昔からある書き方だけを使っています */
+(function(){
+'use strict';
+var KEY='meterClock1',WKEY='meterClockWx1';
+var DEF={design:'4',color:'white',hour:'24',sweep:'on',temp:'on',rain:'on',warn:'on',
+ rainPct:'50',cold:'3',hot:'35',night:'on',nStart:'21',nEnd:'6',nLight:'mid',place:'32.80,130.71',lat:'',lon:''};
+var COLORS={aqua:['#d8f2f7','#2ec4d6'],white:['#efefef','#ef9f27'],red:['#ff7a70','#ffffff'],blue:['#7db8f5','#ffffff'],green:['#8ed060','#ffffff'],orange:['#ffb04a','#ffffff']};
+var ORDER=['aqua','white','red','blue','green','orange'];
+var NIGHT={dim:['#7a3f12','#7a2a1c'],mid:['#a85a1a','#a03a28'],light:['#d07a2a','#c84a34']};
+var FIELDS=[
+ {h:'見た目'},
+ {k:'design',l:'メーターの形',o:[['4','センターメーター'],['3','横長デジタル'],['1','三連メーター'],['2','大きな一つ']]},
+ {k:'color',l:'色（画面をタップしても変わります）',o:[['aqua','アクア'],['white','白'],['red','赤'],['blue','青'],['green','緑'],['orange','オレンジ']]},
+ {k:'hour',l:'時刻の表し方',o:[['24','24時間（14:05）'],['12','12時間（2:05）']]},
+ {k:'sweep',l:'開いたときに針を振る',o:[['on','する'],['off','しない']]},
+ {h:'夜の表示'},
+ {k:'night',l:'夜は暗いオレンジにする',o:[['on','する'],['off','しない']]},
+ {k:'nStart',l:'夜の始まり（時）',n:[0,23],p:'例）21'},
+ {k:'nEnd',l:'夜の終わり（時）',n:[0,23],p:'例）6'},
+ {k:'nLight',l:'夜の明るさ',o:[['dim','暗い'],['mid','ふつう'],['light','明るめ']]},
+ {h:'天気'},
+ {k:'place',l:'場所',s:[['32.80,130.71','熊本市'],['32.51,130.60','八代市'],['32.21,130.76','人吉市'],['32.99,130.43','荒尾市'],['32.21,130.41','水俣市'],['32.93,130.56','玉名市'],['33.02,130.69','山鹿市'],['32.98,130.81','菊池市'],['32.69,130.66','宇土市'],['32.46,130.19','天草市'],['32.95,131.12','阿蘇市'],['33.59,130.40','福岡市'],['34.69,135.50','大阪市'],['35.69,139.69','東京'],['other','その他（数字で入れる）']]},
+ {k:'lat',l:'緯度（「その他」のとき）',n:[-90,90],p:'例）32.80',d:1,w:1},
+ {k:'lon',l:'経度（「その他」のとき）',n:[-180,180],p:'例）130.71',d:1,w:1},
+ {k:'temp',l:'気温のメーター',o:[['on','出す'],['off','出さない']]},
+ {k:'rain',l:'雨の確率のメーター',o:[['on','出す'],['off','出さない']]},
+ {h:'警告灯'},
+ {k:'warn',l:'警告灯（傘・寒さ・暑さ・通信）',o:[['on','出す'],['off','出さない']]},
+ {k:'rainPct',l:'傘が点く雨の確率（％以上）',n:[1,100],p:'例）50'},
+ {k:'cold',l:'寒さが点く気温（度以下）',n:[-30,30],p:'例）3',m:1},
+ {k:'hot',l:'暑さが点く気温（度以上）',n:[0,50],p:'例）35'}
+];
+function $(i){return document.getElementById(i)}
+function copy(o){var r={},k;for(k in o)r[k]=o[k];return r}
+function load(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}}
+function store(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}}
+var cfg=copy(DEF),sv=load(KEY),q;
+if(sv)for(q in DEF)if(typeof sv[q]==='string')cfg[q]=sv[q];
+if(!COLORS[cfg.color])cfg.color='aqua';
+if(!NIGHT[cfg.nLight])cfg.nLight='mid';
+var wx=load(WKEY),failed=false,sweeping=false,pal,lastKey='';
+
+/* ---- 描画の部品 ---- */
+function pt(x,y,r,d){var a=d*Math.PI/180;return [(x+r*Math.cos(a)).toFixed(2),(y+r*Math.sin(a)).toFixed(2)]}
+function ln(x,y,r1,r2,d,c,w,id){var p=pt(x,y,r1,d),t=pt(x,y,r2,d);return '<line'+(id?' id="'+id+'"':'')+' x1="'+p[0]+'" y1="'+p[1]+'" x2="'+t[0]+'" y2="'+t[1]+'" stroke="'+c+'" stroke-width="'+w+'" stroke-linecap="round"/>'}
+function tx(x,y,s,t,c,id){return '<text'+(id?' id="'+id+'"':'')+' x="'+x+'" y="'+y+'" font-size="'+s+'" font-weight="bold" text-anchor="middle" fill="'+c+'">'+t+'</text>'}
+function lab(x,y,r,d,s,t,c,id){var p=pt(x,y,r,d);return tx(p[0],(+p[1]+s*0.36).toFixed(2),s,t,c,id)}
+function circ(x,y,r,c){return '<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="none" stroke="'+c+'" stroke-width="2"/>'}
+function needle(id,x,y,r1,r2,w){return '<g id="'+id+'"><line x1="'+(x+r1)+'" y1="'+y+'" x2="'+(x+r2)+'" y2="'+y+'" stroke="'+pal.n+'" stroke-width="'+w+'" stroke-linecap="round"/></g>'}
+function hub(x,y,r){return '<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="'+pal.t+'"/>'}
+var B={}; /* 棒メーター: 目盛りの数 */
+var N={}; /* 針: 中心と、振れる範囲 */
+function reg(id,x,y,a,b){N[id]={x:x,y:y,a:a,b:b}}
+function turn(id,d){var e=$(id),n=N[id];if(e&&n)e.setAttribute('transform','rotate('+d.toFixed(2)+' '+n.x+' '+n.y+')')}
+function set(id,t){var e=$(id);if(e&&e.textContent!==t)e.textContent=t}
+
+function small(id,x,y,r,l,rr,name){ /* 気温・雨の半円メーター */
+ var s='',i;for(i=0;i<=10;i++)s+=ln(x,y,i%5===0?r-6:r-4,r,180+i*18,(id==='nT'?(i===0?'#5aa5ef':i===10?'#e24b4a':pal.t):pal.t),i%5===0?2.2:1.2);
+ if(pal.night)s=s.replace(/#5aa5ef|#e24b4a/g,pal.t);
+ reg(id,x,y,180,360);
+ return s+needle(id,x,y,0,r-8,2.4)+hub(x,y,3)+tx(x-r-1,y+10,10,l,pal.g)+tx(x+r+1,y+10,10,rr,pal.g)+tx(x,y+15,13,'--',pal.t,id+'v')+tx(x,y+25,8.5,name,pal.g);
+}
+function row(id,x,y,name,vid,n){ /* 見出し・数字・横バー */
+ var s='<text x="'+x+'" y="'+y+'" font-size="11" font-weight="bold" fill="'+pal.g+'">'+name+'</text><text id="'+vid+'" x="'+(x+80)+'" y="'+y+'" font-size="17" font-weight="bold" text-anchor="end" fill="'+pal.t+'">--</text>',i,w=80/n;
+ B[id]=n;for(i=0;i<n;i++)s+='<rect id="'+id+i+'" x="'+(x+i*w).toFixed(2)+'" y="'+(y+5)+'" width="'+(w*(n>20?0.66:0.84)).toFixed(2)+'" height="9" fill="'+pal.off+'"/>';
+ return s;
+}
+function part(x,y){return '<line x1="'+x+'" y1="'+y+'" x2="'+(x+80)+'" y2="'+y+'" stroke="'+pal.r+'" stroke-width="1.6"/>'}
+var CLOUD='M-6 4H5A3.6 3.6 0 0 0 5 -3A5.5 5.5 0 0 0 -5 -3.5A3.9 3.9 0 0 0 -6 4Z';
+function icons(){
+ return lamp('k0',18,148,'<circle r="3.4"/><path d="M0 -8V-6M0 6V8M-8 0H-6M6 0H8M-5.7 -5.7L-4.3 -4.3M4.3 4.3L5.7 5.7M-5.7 5.7L-4.3 4.3M4.3 -4.3L5.7 -5.7"/>')+
+ lamp('k1',39,148,'<path d="'+CLOUD+'"/>')+
+ lamp('k2',60,146,'<path d="'+CLOUD+'M-4 7L-5 10M0 7L-1 10M4 7L3 10"/>')+
+ lamp('k3',81,146,'<path d="'+CLOUD+'M-4 8.5V8.6M0 10V10.1M4 8.5V8.6" />');
+}
+function skyKind(c){return c<=1?[0]:c===2?[0,1]:c<=48?[1]:(c>=71&&c<=77)||c===85||c===86?[3]:[2]}
+var KC=['#ef9f27','#cfd6dc','#5aa5ef','#ffffff'];
+function seg(id,x,y,w,h,k){return '<path id="'+id+'" d="M'+x.toFixed(1)+' '+y+'h'+w+'l'+k+' '+(-h).toFixed(1)+'h'+(-w)+'Z" fill="'+pal.off+'"/>'}
+function bar(id,x,name){var s=tx(x+13,187,12,name,pal.g),i;B[id]=12;for(i=0;i<12;i++)s+=seg(id+i,x+30+i*6,188,4.4,12,2);return s+tx(x+123,188,16,'--',pal.t,id+'v')}
+function lamp(id,x,y,d){return '<g id="'+id+'" transform="translate('+x+' '+y+')" fill="none" stroke="'+pal.off+'" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+d+'</g>'}
+function lamps(p){
+ return lamp('lR',p[0][0],p[0][1],'<path d="M-8 1A8 8 0 0 1 8 1ZM0 1V7A2 2 0 0 1 -4 7M0 -7V-9"/>')+
+ lamp('lC',p[1][0],p[1][1],'<path d="M0 -8V8M-7 -4L7 4M-7 4L7 -4M-2 -7L0 -5L2 -7M-2 7L0 5L2 7"/>')+
+ lamp('lH',p[2][0],p[2][1],'<path d="M-2 2V-6A2 2 0 0 1 2 -6V2A4 4 0 1 1 -2 2ZM0 4V-3M6 -7H8M6 -3H8"/>')+
+ lamp('lN',p[3][0],p[3][1],'<path d="M-8 -2A11 11 0 0 1 8 -2M-4.5 2A6 6 0 0 1 4.5 2M0 6V6.1M-7 7L7 -8"/>');
+}
+var LC={lR:'#5aa5ef',lC:'#8fd0ff',lH:'#e24b4a',lN:'#ef9f27'};
+function light(id,on){var e=$(id);if(e)e.setAttribute('stroke',on?(pal.night?pal.n:LC[id]):pal.off)}
+
+var WD=['日','月','火','水','木','金','土'],WM=['月','火','水','木','金','土','日'];
+function isNight(h){if(cfg.night!=='on')return false;var a=+cfg.nStart,b=+cfg.nEnd;return a===b?false:a<b?(h>=a&&h<b):(h>=a||h<b)}
+function setPal(h){
+ var n=isNight(h),c=n?NIGHT[cfg.nLight]:COLORS[cfg.color];
+ pal={night:n,t:c[0],a:c[1],n:n?c[1]:(cfg.color==='red'?'#ffffff':'#e24b4a'),g:n?c[0]:'#9a9a9a',r:n?c[0]:'#4a4a4a',off:n?'#1c1009':'#262626'};
+}
+function draw(now){
+ var s='<svg viewBox="0 0 320 200" preserveAspectRatio="xMidYMid meet" font-family="inherit">',i,d;
+ setPal(now.getHours());N={};B={};
+ if(cfg.design==='1'){
+  s+=circ(48,72,41,pal.r)+circ(272,72,41,pal.r)+circ(160,104,68,pal.r);
+  for(i=0;i<7;i++){d=135+i*45;s+=ln(48,72,35,39,d,pal.t,1.5)+lab(48,72,27.5,d,11,WM[i],pal.t,'wd'+i)}
+  reg('nW',48,72,135,405);s+=needle('nW',48,72,0,17,3)+hub(48,72,4);
+  for(i=1;i<=31;i++)s+=ln(272,72,(i%5===0||i===1)?34:37,39,135+(i-1)*9,pal.t,1);
+  var L=[1,10,20,31];for(i=0;i<4;i++)s+=lab(272,72,25.5,135+(L[i]-1)*9,11,L[i],pal.t);
+  reg('nD',272,72,135,405);s+=needle('nD',272,72,0,16,3)+hub(272,72,4)+tx(272,107,14,'',pal.a,'day');
+  for(i=0;i<60;i++)s+=ln(160,104,58,64,-90+i*6,pal.off,2,'s'+i);
+  s+=tx(160,77,14,'',pal.g,'mon')+tx(160,119,40,'',pal.t,'tm')+tx(160,143,13,'',pal.g,'sky');
+  if(cfg.temp==='on')s+=small('nT',48,166,30,'0','40','気温');
+  if(cfg.rain==='on')s+=small('nR',272,166,30,'0','100','雨の確率');
+  if(cfg.warn==='on')s+=lamps([[121,16],[147,16],[173,16],[199,16]]);
+ }else if(cfg.design==='3'){
+  B.nB=48;for(i=0;i<48;i++){d=14+i*6.1;var hh=7+Math.pow(i/47,1.6)*32;s+=seg('nB'+i,d,54,4.4,hh,3)}
+  for(i=0;i<=4;i++)s+=tx(14+i*73.2,68,10,i*6,pal.g);
+  s+=tx(112,122,60,'',pal.t,'tm');
+  for(i=0;i<60;i++)s+='<rect id="s'+i+'" x="'+(20+i*3.1).toFixed(1)+'" y="130" width="2.1" height="4" fill="'+pal.off+'"/>';
+  s+=tx(260,92,19,'',pal.a,'date3')+tx(260,111,13,'',pal.t,'sky');
+  if(cfg.warn==='on')s+=lamps([[221,130],[247,130],[273,130],[299,130]]);
+  for(i=0;i<7;i++){d=17+i*41.6;s+='<path id="wb'+i+'" d="M'+(d+4)+' 143H'+(d+38)+'L'+(d+34)+' 161H'+d+'Z" fill="'+pal.off+'"/>'+tx(d+19,156.5,13,WM[i],pal.g,'wd'+i)}
+  if(cfg.temp==='on')s+=bar('nT',16,'気温');
+  if(cfg.rain==='on')s+=bar('nR',170,'雨');
+ }else if(cfg.design==='4'){
+  for(i=0;i<=24;i++){d=180+i*7.5;var c4=i>=21&&!pal.night?'#e24b4a':pal.t;s+=ln(160,118,i%3===0?55:59,64,d,c4,i%3===0?2.6:1.2);if(i%6===0)s+=lab(160,118,45,d,12,i,c4)}
+  reg('nB',160,118,180,360);s+=needle('nB',160,118,0,34,3.4)+hub(160,118,6);
+  s+=tx(160,160,40,'',pal.t,'tm');
+  for(i=0;i<60;i++)s+='<rect id="s'+i+'" x="'+(113+i*1.58).toFixed(2)+'" y="170" width="1" height="5" fill="'+pal.off+'"/>';
+  if(cfg.warn==='on')s+=lamps([[121,24],[147,24],[173,24],[199,24]]);
+  s+=row('bW',8,38,'曜日','wv',7);for(i=0;i<7;i++)s+=tx((8+11.43*i+5.2).toFixed(1),62,8.5,WM[i],pal.t,'wd'+i);
+  s+=part(8,70);
+  if(cfg.temp==='on')s+=row('nT',8,92,'気温','nTv',16)+tx(10,116,8.5,'0',pal.g)+tx(48,116,8.5,'20',pal.g)+tx(85,116,8.5,'40',pal.g);
+  s+=part(8,124)+icons()+tx(48,182,13,'',pal.t,'sky');
+  s+=row('bM',232,38,'月','mon',12)+tx(235,62,8.5,'1',pal.g)+tx(272,62,8.5,'6',pal.g)+tx(308,62,8.5,'12',pal.g)+part(232,70);
+  s+=row('bD',232,92,'日','day',31)+tx(234,116,8.5,'1',pal.g)+tx(272,116,8.5,'15',pal.g)+tx(308,116,8.5,'31',pal.g)+part(232,124);
+  if(cfg.rain==='on')s+=row('nR',232,148,'降水','nRv',20)+tx(234,172,8.5,'0',pal.g)+tx(272,172,8.5,'50',pal.g)+tx(306,172,8.5,'100',pal.g);
+ }else{
+  for(i=0;i<=24;i++){d=180+i*7.5;var ng=i>=21&&!pal.night?'#e24b4a':pal.t;s+=ln(160,118,i%3===0?92:97,103,d,ng,i%3===0?3:1.5);if(i%3===0)s+=lab(160,118,79,d,14,i,ng)}
+  reg('nB',160,118,180,360);s+=needle('nB',160,118,18,67,4)+hub(160,118,7);
+  s+=tx(160,167,44,'',pal.t,'tm')+tx(160,188,14,'',pal.a,'date');
+  if(cfg.temp==='on')s+=small('nT',44,164,26,'0','40','気温');
+  if(cfg.rain==='on')s+=small('nR',276,164,26,'0','100','雨の確率');
+  if(cfg.warn==='on')s+=lamps([[18,18],[46,18],[18,46],[46,46]]);
+ }
+ $('dash').innerHTML=s+'</svg>';lastKey=pal.night+cfg.design;
+}
+
+/* ---- 天気 ---- */
+function fresh(){return wx&&wx.p===spot()&&(Date.now()-wx.at)<3*3600*1000&&Date.now()>=wx.at-60000}
+function spot(){return cfg.place==='other'?cfg.lat+','+cfg.lon:cfg.place}
+function skyName(c){return c<=1?'晴れ':c===2?'晴れ時々曇':c===3?'曇り':c<=48?'霧':c<=57?'霧雨':c<=67?'雨':c<=77?'雪':c<=82?'にわか雨':c<=86?'にわか雪':'雷雨'}
+function ahead(){ /* これから12時間 */
+ var r=0,lo=99,hi=-99,i,t=Date.now()/1000,any=false;
+ for(i=0;i<wx.t.length;i++)if(wx.t[i]>t-3600&&wx.t[i]<=t+12*3600){any=true;if(wx.r[i]!==null&&wx.r[i]>r)r=wx.r[i];if(wx.c[i]!==null){lo=Math.min(lo,wx.c[i]);hi=Math.max(hi,wx.c[i])}}
+ return any?{r:r,lo:lo,hi:hi}:null;
+}
+function getWx(){
+ var p=spot(),a=p.split(','),x=new XMLHttpRequest();
+ function ng(){if(p===spot()){failed=true;tick()}}
+ try{
+ x.open('GET','https://api.open-meteo.com/v1/forecast?latitude='+encodeURIComponent(a[0])+'&longitude='+encodeURIComponent(a[1])+'&current=temperature_2m,weather_code&hourly=temperature_2m,precipitation_probability&timeformat=unixtime&timezone=Asia%2FTokyo&forecast_days=2',true);
+ x.timeout=20000;
+ x.onload=function(){
+  if(p!==spot())return;
+  try{var j=JSON.parse(x.responseText);
+   if(x.status!==200||typeof j.current.temperature_2m!=='number')return ng();
+   wx={p:p,at:Date.now(),now:j.current.temperature_2m,code:j.current.weather_code,t:j.hourly.time,c:j.hourly.temperature_2m,r:j.hourly.precipitation_probability};
+   failed=false;store(WKEY,wx);tick();
+  }catch(e){ng()}
+ };
+ x.onerror=ng;x.ontimeout=ng;x.send();
+ }catch(e){ng()}
+}
+
+/* ---- 毎秒の更新 ---- */
+function two(n){return (n<10?'0':'')+n}
+function clampF(v){return v<0?0:v>1?1:v}
+function goals(now){
+ var g={bW:((now.getDay()+6)%7+0.5)/7,bM:(now.getMonth()+0.5)/12,bD:(now.getDate()-0.5)/31,nW:((now.getDay()+6)%7)/6,nD:(now.getDate()-1)/30,nB:(now.getHours()*60+now.getMinutes())/1440,nT:0,nR:0},a;
+ if(fresh()){a=ahead();g.nT=clampF(wx.now/40);if(a)g.nR=a.r/100}
+ return g;
+}
+function put(id,f){var i,e,m=B[id];if(m){for(i=0;i<m;i++){e=$(id+i);if(e)e.setAttribute('fill',f>0&&i<=f*m-(f>=1?1:0)?(id==='nB'&&i>=42&&!pal.night?'#ef7a3a':pal.a):pal.off)}return}var n=N[id];if(n)turn(id,n.a+(n.b-n.a)*f)}
+function tick(){
+ var now=new Date(),h=now.getHours(),i,k,ok=fresh(),a=ok?ahead():null,g;
+ if(isNight(h)+cfg.design!==lastKey)draw(now);
+ set('tm',(cfg.hour==='12'?(h%12===0?12:h%12):h)+':'+two(now.getMinutes()));
+ set('mon',(now.getMonth()+1)+'月');set('day',now.getDate()+'日');
+ set('date3',(now.getMonth()+1)+'月'+now.getDate()+'日');
+ set('date',(now.getMonth()+1)+'月'+now.getDate()+'日 '+WD[now.getDay()]+'曜日');
+ for(i=0;i<7;i++){k=$('wd'+i);if(k)k.setAttribute('fill',i===(now.getDay()+6)%7?(cfg.design==='3'?'#000000':pal.a):(cfg.design==='3'?pal.g:pal.t));k=$('wb'+i);if(k)k.setAttribute('fill',i===(now.getDay()+6)%7?pal.a:pal.off)}
+ set('sky',ok?skyName(wx.code)+(cfg.design==='4'?'':' '+Math.round(wx.now)+'°'):(failed?(cfg.design==='4'?'取得できず':'天気 取得できず'):''));
+ set('nTv',ok?Math.round(wx.now)+'°':'--');set('nRv',a?a.r+'%':'--');
+ set('wv',WD[now.getDay()]);
+ g=ok?skyKind(wx.code):[];for(i=0;i<4;i++){k=$('k'+i);if(k)k.setAttribute('stroke',g.indexOf(i)>=0?(pal.night?pal.a:KC[i]):pal.off)}
+ if(sweeping)return;
+ for(i=0;i<60;i++){k=$('s'+i);if(k)k.setAttribute(cfg.design>'2'?'fill':'stroke',i<=now.getSeconds()?pal.a:pal.off)}
+ g=goals(now);for(k in N)put(k,g[k]);for(k in B)put(k,g[k]);
+ light('lR',!!a&&a.r>=+cfg.rainPct);light('lC',!!a&&a.lo<=+cfg.cold);light('lH',!!a&&a.hi>=+cfg.hot);
+ light('lN',failed||navigator.onLine===false);
+}
+function sweep(){ /* キーを回したときの動き */
+ var raf=window.requestAnimationFrame||window.webkitRequestAnimationFrame||function(f){return setTimeout(function(){f()},33)};
+ if(cfg.sweep!=='on'){tick();return}
+ if(sweeping)return;
+ sweeping=true;tick();
+ var t0=Date.now(),k;for(k in LC)light(k,true);
+ (function step(){
+  var t=(Date.now()-t0)/1000,g=goals(new Date()),f,e,i,o;
+  if(t>=2.6||t<0){sweeping=false;tick();return}
+  for(k in N){if(t<0.9){f=1-Math.pow(1-t/0.9,2)}else if(t<1.2){f=1}else{e=(t-1.2)/1.4;e=e*e*(3-2*e);f=1+(g[k]-1)*e}put(k,f)}
+  f=t<0.9?1-Math.pow(1-t/0.9,2):1;
+  for(k in B){if(t<1.2)e=f;else{e=(t-1.2)/1.4;e=e*e*(3-2*e);e=1+(g[k]-1)*e}put(k,e)}
+  e=t<0.9?t/0.9:t<1.2?1:1-(t-1.2)/1.4;
+  for(i=0;i<60;i++){o=$('s'+i);if(o)o.setAttribute(cfg.design>'2'?'fill':'stroke',i<e*60?pal.a:pal.off)}
+  raf(step);
+ })();
+}
+
+/* ---- 設定画面 ---- */
+var tmp={};
+function build(){
+ var s='',i,j,f;
+ for(i=0;i<FIELDS.length;i++){f=FIELDS[i];
+  if(f.h){s+='<h2>'+f.h+'</h2>';continue}
+  s+='<div class="f" id="f_'+f.k+'">';
+  if(f.o){s+='<span class="lb" id="l_'+f.k+'">'+f.l+'</span><div class="seg" role="group" aria-labelledby="l_'+f.k+'">';for(j=0;j<f.o.length;j++)s+='<button type="button" data-k="'+f.k+'" data-v="'+f.o[j][0]+'">'+f.o[j][1]+'</button>';s+='</div>'}
+  else{s+='<label class="lb" for="i_'+f.k+'">'+f.l+(f.n?'<span class="req">必須</span>':'')+'</label>';
+   if(f.s){s+='<select id="i_'+f.k+'">';for(j=0;j<f.s.length;j++)s+='<option value="'+f.s[j][0]+'">'+f.s[j][1]+'</option>';s+='</select>'}
+   else s+='<input id="i_'+f.k+'" '+(f.m?'type="text"':'type="number" step="'+(f.d?'any':'1')+'" inputmode="'+(f.d?'decimal':'numeric')+'"')+' placeholder="'+f.p+'" aria-describedby="e_'+f.k+'"><div class="err" id="e_'+f.k+'" aria-live="polite"></div>'}
+  s+='</div>';
+ }
+ $('form').innerHTML=s;
+ $('i_place').onchange=other;
+ $('form').onclick=function(e){var b=e.target,k=b.getAttribute&&b.getAttribute('data-k');if(k){tmp[k]=b.getAttribute('data-v');marks()}};
+}
+function marks(){var b=$('form').getElementsByTagName('button'),i,on;for(i=0;i<b.length;i++){on=tmp[b[i].getAttribute('data-k')]===b[i].getAttribute('data-v');b[i].className=on?'on':'';b[i].setAttribute('aria-pressed',on?'true':'false')}}
+function other(){var o=$('i_place').value==='other'?'':'none';$('f_lat').style.display=o;$('f_lon').style.display=o}
+function fill(c){var i,f;tmp=copy(c);for(i=0;i<FIELDS.length;i++){f=FIELDS[i];if(f.k&&!f.o){$('i_'+f.k).value=c[f.k];if(f.n)bad(f.k,'')}}marks();other()}
+function bad(k,m){$('e_'+k).textContent=m;$('i_'+k).className=m?'bad':''}
+function openSet(){
+ fill(cfg);$('dash').style.display='none';$('gear').style.display='none';$('panel').style.display='block';window.scrollTo(0,0);
+ var d=wx&&wx.p===spot()?new Date(wx.at):null;
+ $('wx').textContent=(failed?'天気を取得できていません。':'')+(d?'天気を最後に取得：'+(d.getMonth()+1)+'月'+d.getDate()+'日 '+d.getHours()+':'+two(d.getMinutes()):'天気はまだ取得していません。');
+}
+function closeSet(){$('panel').style.display='none';$('dash').style.display='block';window.scrollTo(0,0)}
+function save(){
+ var i,f,v,first=null,ok,m;
+ for(i=0;i<FIELDS.length;i++){f=FIELDS[i];if(!f.k||f.o)continue;
+  v=$('i_'+f.k).value.replace(/^\s+|\s+$/g,'').replace(/[０-９]/g,function(c){return String.fromCharCode(c.charCodeAt(0)-65248)}).replace(/[－−ー]/g,'-');
+  if(f.n){
+   if(f.w&&$('i_place').value!=='other'){tmp[f.k]=cfg[f.k];continue}
+   ok=(f.d?/^-?\d+(\.\d+)?$/:/^-?\d+$/).test(v);m='';
+   if(v==='')m='入力してください';else if(!ok||+v<f.n[0]||+v>f.n[1])m=f.n[0]+'〜'+f.n[1]+'の'+(f.d?'数字':'整数')+'で入力してください';
+   bad(f.k,m);if(m&&!first)first=f.k;
+  }
+  tmp[f.k]=v;
+ }
+ if(first){$('i_'+first).focus();return}
+ var before=spot();cfg=copy(tmp);
+ if(!store(KEY,cfg))alert('この端末に設定を保存できませんでした。今だけ反映します。');
+ if(spot()!==before){failed=false;getWx()}
+ closeSet();draw(new Date());sweep();
+}
+
+/* ---- 操作 ---- */
+var gt;
+function showGear(){$('gear').style.display='block';clearTimeout(gt);gt=setTimeout(function(){$('gear').style.display='none'},6000)}
+var wl=null;
+function awake(){try{if(navigator.wakeLock&&document.visibilityState==='visible'&&!wl)navigator.wakeLock.request('screen').then(function(l){wl=l;l.addEventListener('release',function(){wl=null})})['catch'](function(){})}catch(e){}}
+$('dash').onclick=function(){
+ showGear();awake();if(sweeping||pal.night)return;
+ cfg.color=ORDER[(ORDER.indexOf(cfg.color)+1)%ORDER.length];store(KEY,cfg);draw(new Date());tick();
+};
+$('gear').onclick=openSet;$('cancel').onclick=closeSet;$('save').onclick=save;
+$('reset').onclick=function(){if(confirm('最初の設定に戻しますか？（「保存して戻る」を押すまで確定しません）'))fill(DEF)};
+$('full').onclick=function(){var e=document.documentElement,f=e.requestFullscreen||e.webkitRequestFullscreen||e.webkitRequestFullScreen;if(f)f.call(e);else alert('このブラウザは全画面に対応していません')};
+document.addEventListener('visibilitychange',function(){if(!document.hidden){awake();tick();if(!fresh()||Date.now()-wx.at>1800000)getWx()}});
+build();draw(new Date());sweep();showGear();awake();getWx();
+setInterval(function(){if($('panel').style.display!=='block')tick()},1000);
+setInterval(getWx,1800000);
+setInterval(function(){if(failed)getWx()},180000);
+})();
+</script>
+</body>
+</html>
